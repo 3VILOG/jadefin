@@ -80,7 +80,7 @@ const sb = KEY && window.supabase ? supabase.createClient(URL_, KEY) : null;
 const $ = id => document.getElementById(id);
 const usd = n => '$' + n.toLocaleString('en-US',{maximumFractionDigits:2});
 const coins = {BTC:{p:64000,q:.12},ETH:{p:3200,q:1.5},SOL:{p:150,q:20}};
-let sel='BTC', cash=5000, hidden=false, pending='', hover=null, history=[];
+let sel='BTC', cash=5000, hidden=false, pending='', hover=null, history=[], uid=null, ready=true, acts=[];
 for (const c of Object.values(coins)) {
   let v=c.p; c.k=[];
   for (let i=0;i<60;i++){const o=v; v*=1+(Math.random()-.49)*.02; c.k.push({o,c:v,h:Math.max(o,v)*1.004,l:Math.min(o,v)*.996})}
@@ -128,24 +128,47 @@ function draw(){
   $('price').innerHTML=`${usd(coins[sel].p)} <small class="${ch<0?'dn':'up'}">${ch.toFixed(2)}%</small>`;
   area('port',history); candles();
 }
-function note(t){if($('log').className){$('log').className='';$('log').textContent=''} const d=document.createElement('div'); d.className='row'; d.textContent=t; $('log').prepend(d)}
+async function save(){
+  if(!uid) return;
+  const data={cash, q:Object.fromEntries(Object.entries(coins).map(([n,c])=>[n,c.q])), acts};
+  const {error}=await sb.from('wallet_state').upsert({user_id:uid, data, updated_at:new Date().toISOString()});
+  if(error) $('tmsg').textContent='Could not save: '+error.message;
+}
+async function load(){
+  ready=false; $('tmsg').textContent='Loading your wallet...';
+  const {data,error}=await sb.from('wallet_state').select('data').eq('user_id',uid).maybeSingle();
+  if(error) return $('tmsg').textContent='Could not load your wallet. Reload the page to try again.';
+  if(data){
+    cash=Number(data.data.cash);
+    for(const [n,c] of Object.entries(coins)) c.q=Number(data.data.q[n]);
+    (data.data.acts||[]).forEach(note);
+    history.fill(total());
+  }
+  ready=true; $('tmsg').textContent=''; draw();
+}
+function note(t){acts.push(t); if(acts.length>50) acts.shift(); if($('log').className){$('log').className='';$('log').textContent=''} const d=document.createElement('div'); d.className='row'; d.textContent=t; $('log').prepend(d)}
 function trade(side){
+  if(!ready) return;
   const a=+$('amt').value, c=coins[sel], q=a/c.p;
   if(!(a>0)) return $('tmsg').textContent='Enter an amount above zero.';
   if(side>0?a>cash:q>c.q) return $('tmsg').textContent='Not enough balance for that trade.';
   cash-=side*a; c.q+=side*q;
-  const t=`${side>0?'Bought':'Sold'} ${usd(a)} of ${sel}`; $('tmsg').textContent=t+'.'; note(t); draw();
+  const t=`${side>0?'Bought':'Sold'} ${usd(a)} of ${sel}`; $('tmsg').textContent=t+'.'; note(t); draw(); save();
 }
 function send(){
+  if(!ready) return;
   const q=+$('qty').value, to=$('to').value.trim(), key=sel+q+to;
   if(!to||!(q>0)||q>coins[sel].q) return $('smsg').textContent='Check the address and quantity.';
   if(pending!==key){pending=key; return $('smsg').textContent=`Sending ${q} ${sel} to ${to}. Press again to confirm.`}
-  coins[sel].q-=q; pending=''; $('smsg').textContent='Sent (simulated).'; note(`Sent ${q} ${sel}`); draw();
+  coins[sel].q-=q; pending=''; $('smsg').textContent='Sent (simulated).'; note(`Sent ${q} ${sel}`); draw(); save();
 }
-function enter(name){
+function enter(name,id){
+  if(!$('in').hidden) return;
+  uid=id||null;
   $('out').hidden=true; $('in').hidden=false; $('who').textContent='Welcome, '+name;
   $('menu').innerHTML='<button onclick="hidden=!hidden;draw()">Hide / show</button> <button onclick="leave()">Sign out</button>';
   draw();
+  if(uid) load();
 }
 async function leave(){if(sb) await sb.auth.signOut(); location.reload()}
 async function auth(mode){
@@ -156,7 +179,7 @@ async function auth(mode){
   try{
     const {data,error}=mode==='in'?await sb.auth.signInWithPassword(cred):await sb.auth.signUp(cred);
     if(error) return say(error.message);
-    data.session?enter(data.user.email):say('Check your email to confirm your account.');
+    data.session?enter(data.user.email,data.user.id):say('Check your email to confirm your account.');
   }catch(e){say('Could not reach Supabase. Check your connection.')}
 }
 const cv=$('candles');
@@ -170,7 +193,7 @@ setInterval(()=>{
 },1500);
 let n=0; setInterval(()=>{for(const c of Object.values(coins)){c.k.push({o:c.p,c:c.p,h:c.p,l:c.p});c.k.shift()}},9000);
 onresize=draw;
-if(sb) sb.auth.getSession().then(({data})=>data.session&&enter(data.session.user.email));
+if(sb) sb.auth.getSession().then(({data})=>data.session&&enter(data.session.user.email,data.session.user.id));
 draw();
 </script>
 </body>
