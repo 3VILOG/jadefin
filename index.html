@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jadefin Wallet</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<style>
+:root{--bg:#061512;--card:#0d211d;--line:#1c3a33;--text:#eafff8;--mute:#8bb0a5;--jade:#2ee6a6;--red:#ff6b7a}
+*{box-sizing:border-box;margin:0}
+body{background:radial-gradient(900px 500px at 80% -10%,#10493a,transparent),var(--bg);color:var(--text);font:15px/1.5 'Space Grotesk',system-ui,sans-serif;min-height:100vh}
+.wrap{max-width:1080px;margin:auto;padding:16px}
+nav{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 0}
+.logo{font-size:22px;font-weight:700}.logo b{color:var(--jade)}
+button,input,select{font:inherit;border-radius:12px;border:1px solid var(--line);padding:10px 16px;background:var(--card);color:var(--text)}
+button{cursor:pointer}.go{background:var(--jade);color:#04241a;border:0;font-weight:700}.on{border-color:var(--jade);color:var(--jade)}
+input,select{width:100%;margin:6px 0}
+h1{font-size:clamp(38px,8vw,76px);line-height:1.02;margin:48px 0 16px}h1 span{color:var(--jade)}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-top:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;min-width:0}
+.mute{color:var(--mute)}.big{font-size:34px;font-weight:700}.up{color:var(--jade)}.dn{color:var(--red)}
+.row{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid var(--line)}
+canvas{width:100%;height:260px;display:block;touch-action:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav><div class="logo">Jade<b>fin</b></div><div id="menu"></div></nav>
+
+<section id="out">
+<h1>Your money.<br><span>Always in view.</span></h1>
+<p class="mute">Track, trade and send from one calm dashboard. Prototype with simulated prices and no real funds.</p>
+<div class="grid">
+<div class="card">
+<h3>Sign in</h3>
+<input id="email" type="email" placeholder="Email" autocomplete="email">
+<input id="pass" type="password" placeholder="Password (6+ characters)">
+<button class="go" onclick="auth('in')">Sign in</button>
+<button onclick="auth('up')">Create account</button>
+<button onclick="enter('Demo trader')">Try demo</button>
+<p id="msg" class="mute"></p>
+</div>
+<div class="card"><h3>Live market pulse</h3><canvas id="hero"></canvas></div>
+</div>
+<div class="grid">
+<div class="card"><h3>See everything</h3><p class="mute">Balances and allocation update as prices move.</p></div>
+<div class="card"><h3>Trade with context</h3><p class="mute">Candles, moving average and crosshair.</p></div>
+<div class="card"><h3>Stay private</h3><p class="mute">Hide your balances with one tap.</p></div>
+</div>
+</section>
+
+<section id="in" hidden>
+<p class="mute" id="who"></p>
+<div class="grid">
+<div class="card"><div class="mute">Portfolio value</div><div class="big" id="total"></div><canvas id="port"></canvas></div>
+<div class="card"><h3>Holdings</h3><div id="hold"></div><p class="mute">Cash: <span id="cash"></span></p></div>
+</div>
+<div class="card" style="margin-top:14px">
+<div id="tabs"></div>
+<p class="big" id="price"></p>
+<canvas id="candles" style="height:340px"></canvas>
+<p class="mute" id="tip">Green line: 10-candle average. Touch or hover for prices.</p>
+</div>
+<div class="grid">
+<div class="card"><h3>Paper trade</h3><input id="amt" type="number" min="0" placeholder="Amount in USD"><button class="go" onclick="trade(1)">Buy</button> <button onclick="trade(-1)">Sell</button><p id="tmsg" class="mute"></p></div>
+<div class="card"><h3>Send (simulated)</h3><input id="to" placeholder="Recipient address"><input id="qty" type="number" min="0" placeholder="Quantity of selected coin"><button onclick="send()">Review and send</button><p id="smsg" class="mute"></p></div>
+<div class="card"><h3>Activity</h3><div id="log" class="mute">No activity yet.</div></div>
+</div>
+</section>
+</div>
+
+<script>
+// Paste your Supabase publishable key (starts with sb_publishable_) between the quotes.
+// Never paste a secret or service_role key here.
+const KEY = '';
+const URL_ = 'https://brebwinvinvbxiqbjefw.supabase.co';
+const sb = KEY && window.supabase ? supabase.createClient(URL_, KEY) : null;
+const $ = id => document.getElementById(id);
+const usd = n => '$' + n.toLocaleString('en-US',{maximumFractionDigits:2});
+const coins = {BTC:{p:64000,q:.12},ETH:{p:3200,q:1.5},SOL:{p:150,q:20}};
+let sel='BTC', cash=5000, hidden=false, pending='', hover=null, history=[];
+for (const c of Object.values(coins)) {
+  let v=c.p; c.k=[];
+  for (let i=0;i<60;i++){const o=v; v*=1+(Math.random()-.49)*.02; c.k.push({o,c:v,h:Math.max(o,v)*1.004,l:Math.min(o,v)*.996})}
+  c.p=v;
+}
+const total = () => cash + Object.values(coins).reduce((s,c)=>s+c.p*c.q,0);
+for (let i=0;i<60;i++) history.push(total()*(.96+i/1500+Math.random()*.01));
+
+function ctx(id){
+  const e=$(id), w=e.clientWidth, h=e.clientHeight, r=devicePixelRatio||1;
+  e.width=w*r; e.height=h*r; const g=e.getContext('2d'); g.scale(r,r); return [g,w,h];
+}
+function line(g,a,w,h,lo,hi,color){
+  g.beginPath(); g.strokeStyle=color; g.lineWidth=2;
+  a.forEach((v,i)=>{const x=i/(a.length-1)*w, y=h-8-(v-lo)/(hi-lo||1)*(h-16); i?g.lineTo(x,y):g.moveTo(x,y)});
+  g.stroke();
+}
+function area(id,a){const [g,w,h]=ctx(id); if(w) line(g,a,w,h,Math.min(...a),Math.max(...a),'#2ee6a6')}
+function candles(){
+  const [g,w,h]=ctx('candles'), k=coins[sel].k; if(!w) return;
+  const lo=Math.min(...k.map(x=>x.l)), hi=Math.max(...k.map(x=>x.h)), step=w/k.length;
+  const y=v=>h-8-(v-lo)/(hi-lo)*(h-16);
+  k.forEach((x,i)=>{
+    g.fillStyle=g.strokeStyle=x.c>=x.o?'#2ee6a6':'#ff6b7a'; g.lineWidth=1;
+    const m=i*step+step/2;
+    g.beginPath(); g.moveTo(m,y(x.h)); g.lineTo(m,y(x.l)); g.stroke();
+    g.fillRect(m-step*.3,y(Math.max(x.o,x.c)),step*.6,Math.max(1,Math.abs(y(x.o)-y(x.c))));
+  });
+  g.beginPath(); g.strokeStyle='#b9ffe4'; g.lineWidth=2;
+  for(let i=9;i<k.length;i++){const a=k.slice(i-9,i+1).reduce((s,x)=>s+x.c,0)/10, m=i*step+step/2; i>9?g.lineTo(m,y(a)):g.moveTo(m,y(a))}
+  g.stroke();
+  if(hover!==null){
+    const i=Math.max(0,Math.min(k.length-1,Math.floor(hover/step))), x=k[i];
+    g.fillStyle='#8bb0a5'; g.fillRect(i*step+step/2,0,1,h);
+    $('tip').textContent=`Open ${usd(x.o)} · High ${usd(x.h)} · Low ${usd(x.l)} · Close ${usd(x.c)}`;
+  }
+}
+function draw(){
+  if($('in').hidden){area('hero',coins.BTC.k.map(x=>x.c));return}
+  const money=v=>hidden?'••••':usd(v);
+  $('total').textContent=money(total()); $('cash').textContent=money(cash);
+  $('hold').innerHTML=Object.entries(coins).map(([n,c])=>`<div class="row"><span>${n} <small class="mute">${hidden?'••':+c.q.toFixed(5)}</small></span><span>${money(c.p*c.q)} <small class="mute">${(c.p*c.q/total()*100).toFixed(0)}%</small></span></div>`).join('');
+  $('tabs').innerHTML=Object.keys(coins).map(n=>`<button class="${n===sel?'on':''}" onclick="sel='${n}';pending='';draw()">${n}/USD</button> `).join('');
+  const k=coins[sel].k, ch=(coins[sel].p/k[0].o-1)*100;
+  $('price').innerHTML=`${usd(coins[sel].p)} <small class="${ch<0?'dn':'up'}">${ch.toFixed(2)}%</small>`;
+  area('port',history); candles();
+}
+function note(t){if($('log').className){$('log').className='';$('log').textContent=''} const d=document.createElement('div'); d.className='row'; d.textContent=t; $('log').prepend(d)}
+function trade(side){
+  const a=+$('amt').value, c=coins[sel], q=a/c.p;
+  if(!(a>0)) return $('tmsg').textContent='Enter an amount above zero.';
+  if(side>0?a>cash:q>c.q) return $('tmsg').textContent='Not enough balance for that trade.';
+  cash-=side*a; c.q+=side*q;
+  const t=`${side>0?'Bought':'Sold'} ${usd(a)} of ${sel}`; $('tmsg').textContent=t+'.'; note(t); draw();
+}
+function send(){
+  const q=+$('qty').value, to=$('to').value.trim(), key=sel+q+to;
+  if(!to||!(q>0)||q>coins[sel].q) return $('smsg').textContent='Check the address and quantity.';
+  if(pending!==key){pending=key; return $('smsg').textContent=`Sending ${q} ${sel} to ${to}. Press again to confirm.`}
+  coins[sel].q-=q; pending=''; $('smsg').textContent='Sent (simulated).'; note(`Sent ${q} ${sel}`); draw();
+}
+function enter(name){
+  $('out').hidden=true; $('in').hidden=false; $('who').textContent='Welcome, '+name;
+  $('menu').innerHTML='<button onclick="hidden=!hidden;draw()">Hide / show</button> <button onclick="leave()">Sign out</button>';
+  draw();
+}
+async function leave(){if(sb) await sb.auth.signOut(); location.reload()}
+async function auth(mode){
+  const say=t=>$('msg').textContent=t;
+  if(!sb) return say('Sign-in is not connected yet. Add your Supabase key, or use the demo.');
+  const cred={email:$('email').value.trim(),password:$('pass').value};
+  say('Working...');
+  try{
+    const {data,error}=mode==='in'?await sb.auth.signInWithPassword(cred):await sb.auth.signUp(cred);
+    if(error) return say(error.message);
+    data.session?enter(data.user.email):say('Check your email to confirm your account.');
+  }catch(e){say('Could not reach Supabase. Check your connection.')}
+}
+const cv=$('candles');
+cv.onpointermove=cv.onpointerdown=e=>{hover=e.offsetX;candles()};
+setInterval(()=>{
+  for(const c of Object.values(coins)){
+    c.p*=1+(Math.random()-.5)*.004; const x=c.k[c.k.length-1];
+    x.c=c.p; x.h=Math.max(x.h,c.p); x.l=Math.min(x.l,c.p);
+  }
+  history.push(total()); history.shift(); draw();
+},1500);
+let n=0; setInterval(()=>{for(const c of Object.values(coins)){c.k.push({o:c.p,c:c.p,h:c.p,l:c.p});c.k.shift()}},9000);
+onresize=draw;
+if(sb) sb.auth.getSession().then(({data})=>data.session&&enter(data.session.user.email));
+draw();
+</script>
+</body>
+</html>
